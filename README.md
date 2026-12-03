@@ -40,7 +40,7 @@ Keep cards in their project list. Moving a card to another list moves it out of 
 ### 1. Trello API key and token (free)
 1. Go to the Trello Power-Up admin portal: https://trello.com/power-ups/admin
 2. Create a new Power-Up or integration (any name, e.g. "Project Dashboard") in your workspace.
-3. Open it, go to **API key**, and generate a new key. Copy it: this is `TRELLO_KEY`.
+3. Open it, go to **Authorization > Trello Auth**, and click **Generate a new Trello Auth API key for this app**. Copy it: this is `TRELLO_KEY`. (Skip OAuth 2.0; this app uses one key and token for the whole team.)
 4. On the same page, click the **Token** link to authorize your account, then copy the token: this is `TRELLO_TOKEN`.
 5. Board id: open your shared board. The URL looks like `https://trello.com/b/AbC123xY/board-name`. The part after `/b/` (here `AbC123xY`) is `TRELLO_BOARD_ID`.
 

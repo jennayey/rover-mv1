@@ -5,7 +5,7 @@ import { handle } from "../lib/core.js";
 
 let n = 0;
 const id = () => (++n).toString(16).padStart(24, "0");
-const board = { id: "board1", name: "Team Board", url: "https://trello.com/b/x/team", lists: [], cards: [], labels: [] };
+const board = { id: "b0a4d0000000000000000001", short: "NbSI1IHO", name: "Team Board", url: "https://trello.com/b/x/team", lists: [], cards: [], labels: [] };
 const calls = [];
 const driveCalls = [];
 
@@ -23,11 +23,12 @@ globalThis.fetch = async (url, opts = {}) => {
   }
   assert.equal(p.key, "k"); assert.equal(p.token, "t");
   let r;
-  if (m === "GET" && (r = u.pathname.match(/^\/1\/boards\/board1\/lists$/)))
+  if (m === "GET" && (r = u.pathname.match(/^\/1\/boards\/NbSI1IHO\/lists$/)))
     return ok(board.lists.map((l) => ({ ...l, cards: p.cards ? board.cards.filter((c) => c.idList === l.id && !c.closed).sort((a, b) => a.pos - b.pos) : undefined })));
-  if (m === "GET" && u.pathname === "/1/boards/board1/labels") return ok(board.labels);
-  if (m === "GET" && u.pathname === "/1/boards/board1") return ok({ name: board.name, url: board.url });
+  if (m === "GET" && u.pathname === "/1/boards/NbSI1IHO/labels") return ok(board.labels);
+  if (m === "GET" && u.pathname === "/1/boards/NbSI1IHO") return ok({ id: board.id, name: board.name, url: board.url });
   if (m === "POST" && u.pathname === "/1/labels") { const l = { id: id(), name: p.name, color: p.color }; board.labels.push(l); return ok(l); }
+  if (m === "POST" && ["/1/lists", "/1/labels"].includes(u.pathname) && p.idBoard !== board.id) return new Response("invalid value for idBoard", { status: 400 });
   if (m === "POST" && u.pathname === "/1/lists") { const l = { id: id(), name: p.name }; board.lists.push(l); return ok(l); }
   if (m === "POST" && u.pathname === "/1/cards") { const c = { id: id(), idList: p.idList, name: p.name, desc: p.desc || "", pos: Number(p.pos) || board.cards.length * 10000, dueComplete: false, idLabels: [], closed: false }; board.cards.push(c); return ok(c); }
   if ((r = u.pathname.match(/^\/1\/cards\/(\w+)$/))) {
@@ -39,7 +40,7 @@ globalThis.fetch = async (url, opts = {}) => {
   return new Response(`unhandled ${m} ${u.pathname}`, { status: 500 });
 };
 
-const env = { PASSCODE: "pw", TRELLO_KEY: "k", TRELLO_TOKEN: "t", TRELLO_BOARD_ID: "board1", DRIVE_SCRIPT_URL: "https://script.google.com/macros/s/x/exec", DRIVE_SECRET: "s3cret" };
+const env = { PASSCODE: "pw", TRELLO_KEY: "k", TRELLO_TOKEN: "t", TRELLO_BOARD_ID: "NbSI1IHO", DRIVE_SCRIPT_URL: "https://script.google.com/macros/s/x/exec", DRIVE_SECRET: "s3cret" };
 const call = async (method, path, body, pass = "pw") => {
   const res = await handle(new Request(`http://localhost${path}`, { method, headers: { "x-passcode": pass, "content-type": "application/json" }, body: body ? JSON.stringify(body) : undefined }), env);
   return { status: res.status, data: await res.json() };
