@@ -121,7 +121,8 @@ assert.equal(board.cards.length, cardsBefore);
 assert.equal(proj.driveFolderUrl, "https://drive.google.com/drive/folders/drive1");
 assert.deepEqual(driveCalls.findLast((c) => c.action === "createFolder").subfolders, ["Brief", "Photos/Raw"]);
 assert.equal(driveCalls.findLast((c) => c.action === "createFolder").parentId, "0AbCdEfGhIjKlUk9PVA");
-assert.deepEqual(proj.categories.map((c) => [c.name, c.owner, c.total]), [["General", "Ana", 2], ["Webflow", "Ana", 2], ["SEO", "Ben", 3]]);
+// "Nonsense" is not in the library, so it becomes a custom (empty) list
+assert.deepEqual(proj.categories.map((c) => [c.name, c.owner, c.total]), [["General", "Ana", 2], ["Webflow", "Ana", 2], ["SEO", "Ben", 3], ["Nonsense", "", 0]]);
 assert.deepEqual(proj.tasks.filter((t) => t.category === "SEO").map((t) => t.name), ["Audit", "Keywords", "Report"]);
 assert.ok(proj.tasks.every((t) => !t.done && !t.trello));
 assert.equal((await call("POST", "/api/projects", { name: "acme bakery" })).status, 409);
@@ -182,7 +183,7 @@ assert.equal(board.cards.at(-1).name, "Acme Bakery - SEO | Fix 404s");
 assert.equal(r.data.tasks.find((t) => t.name === "Fix 404s").trello.list, "Backlog");
 r = await call("DELETE", `/api/projects/${proj.id}/tasks/${r.data.tasks.find((t) => t.name === "Fix 404s").id}`);
 r = await call("POST", `/api/projects/${proj.id}/tasks`, { category: "Design", name: "Moodboard" });
-assert.deepEqual(r.data.categories.map((c) => c.name), ["General", "Webflow", "SEO", "Design"]);
+assert.deepEqual(r.data.categories.map((c) => c.name), ["General", "Webflow", "SEO", "Nonsense", "Design"]);
 const mood = r.data.tasks.find((t) => t.name === "Moodboard");
 r = await call("PATCH", `/api/projects/${proj.id}/tasks/${mood.id}`, { name: "Moodboard v2" });
 assert.equal(r.data.tasks.find((t) => t.id === mood.id).name, "Moodboard v2");
@@ -211,6 +212,28 @@ assert.equal(r.data.driveFolderUrl, "");
 r = await call("POST", `/api/projects/${r.data.id}/drive`, { subfolders: "Only This" });
 assert.equal(r.data.driveFolderUrl, "https://drive.google.com/drive/folders/drive1");
 assert.deepEqual(driveCalls.findLast((c) => c.action === "createFolder").subfolders, ["Only This"]);
+
+// custom lists on create, then save one to the library
+r = await call("POST", "/api/projects", {
+  name: "Custom Co", categories: ["SEO", "Launch Party", "launch party"], checklists: { "Launch Party": "Book venue\nSend invites" },
+});
+assert.equal(r.status, 400);
+r = await call("POST", "/api/projects", {
+  name: "Custom Co", categories: ["Launch Party", "SEO"], checklists: { "Launch Party": "Book venue\nSend invites" }, owners: { "Launch Party": "Ana" },
+});
+assert.equal(r.status, 201, JSON.stringify(r.data));
+assert.deepEqual(r.data.categories.map((c) => [c.name, c.owner]), [["General", ""], ["SEO", ""], ["Launch Party", "Ana"]]);
+assert.deepEqual(r.data.tasks.filter((t) => t.category === "Launch Party").map((t) => t.name), ["Book venue", "Send invites"]);
+r = await call("POST", "/api/library", { name: "Launch Party", tasks: "Book venue\nSend invites" });
+assert.equal(r.status, 200, JSON.stringify(r.data));
+assert.equal(r.data.replaced, false);
+assert.deepEqual(r.data.settings.lists.at(-1), { name: "Launch Party", tasks: ["Book venue", "Send invites"] });
+r = await call("POST", "/api/library", { name: "launch party", tasks: ["Book venue", "Send invites", "Thank-you notes"] });
+assert.equal(r.data.replaced, true);
+r = await call("GET", "/api/dashboard");
+assert.equal(r.data.settings.lists.filter((l) => l.name.toLowerCase() === "launch party").length, 1);
+assert.equal(r.data.settings.lists.find((l) => l.name === "Launch Party").tasks.length, 3);
+assert.equal((await call("POST", "/api/library", { name: " " })).status, 400);
 
 // bad ids
 assert.equal((await call("PATCH", "/api/projects/zz", {})).status, 400);

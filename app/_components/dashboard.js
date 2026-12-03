@@ -194,12 +194,11 @@ function AddTask({ onAdd, disabled }) {
   );
 }
 
-function ProjectView({ project: p, config, onBack, onChange }) {
+function ProjectView({ project: p, config, onBack, onChange, onLibrary }) {
   const [busy, setBusy] = useState({}); // taskId or key -> true
   const [err, setErr] = useState("");
   const [editing, setEditing] = useState(false);
   const [subfolders, setSubfolders] = useState(toText(config.settings.subfolders));
-  const [newCat, setNewCat] = useState("");
 
   const run = async (key, fn) => {
     setBusy((b) => ({ ...b, [key]: true })); setErr("");
@@ -220,11 +219,19 @@ function ProjectView({ project: p, config, onBack, onChange }) {
   const makeDrive = () => run("drive", () => api(`${base}/drive`, { method: "POST", body: { subfolders } }));
 
   const unusedCats = config.categories.filter((c) => !p.categories.some((x) => x.name === c));
+  const [info, setInfo] = useState("");
+  const saveToLibrary = (c, tasks) => run(`lib-${c.name}`, async () => {
+    const r = await api("/api/library", { method: "POST", body: { name: c.name, tasks: tasks.map((t) => t.name) } });
+    setInfo(r.replaced ? `Updated "${c.name}" in the library with these ${tasks.length} tasks.` : `Saved "${c.name}" to the library. It can now be picked for new projects.`);
+    onLibrary();
+    return p;
+  });
 
   return (
     <div>
       <div className="toolbar"><button className="btn" onClick={onBack}>Back to projects</button></div>
       {err && <div className="error">{err}</div>}
+      {info && <div className="panel ok" style={{ marginBottom: 14 }}>{info}</div>}
 
       <div className="panel" style={{ marginBottom: 14 }}>
         <div className="spread">
@@ -278,11 +285,19 @@ function ProjectView({ project: p, config, onBack, onChange }) {
               <span className="small">{c.done}/{c.total}, {c.percent}%</span>
             </div>
             <div style={{ margin: "8px 0 10px" }}><Bar percent={c.percent} /></div>
-            {notSent.length > 1 && (
-              <button className="btn small" disabled={busy[key]} onClick={() => sendToTrello(key, notSent.map((t) => t.id))} style={{ marginBottom: 8 }}>
-                {busy[key] ? "Adding..." : `Add all ${notSent.length} to Trello`}
-              </button>
-            )}
+            <div className="row" style={{ marginBottom: 8 }}>
+              {notSent.length > 1 && (
+                <button className="btn small" disabled={busy[key]} onClick={() => sendToTrello(key, notSent.map((t) => t.id))}>
+                  {busy[key] ? "Adding..." : `Add all ${notSent.length} to Trello`}
+                </button>
+              )}
+              {c.name !== config.general && tasks.length > 0 && (
+                <button className="btn small ghost" disabled={busy[`lib-${c.name}`]} onClick={() => saveToLibrary(c, tasks)}
+                  title={config.checklists[c.name] ? "Replace the library version of this list with these tasks" : "Make this list available for future projects"}>
+                  {busy[`lib-${c.name}`] ? "Saving..." : config.checklists[c.name] ? "Update library list" : "Save to library"}
+                </button>
+              )}
+            </div>
             <ul className="tasks">
               {tasks.map((t) => (
                 <TaskRow key={t.id} task={t} busy={busy[t.id] || busy[key]}
@@ -296,21 +311,77 @@ function ProjectView({ project: p, config, onBack, onChange }) {
         );
       })}
 
-      {unusedCats.length > 0 && (
-        <div className="panel row">
-          <span className="small muted">Add a category to this project:</span>
-          <select value={newCat} onChange={(e) => setNewCat(e.target.value)} style={{ width: "auto" }}>
-            <option value="">Pick one</option>
-            {unusedCats.map((c) => <option key={c} value={c}>{c}</option>)}
-          </select>
-          <button className="btn small" disabled={!newCat || busy.cat} onClick={() => {
-            const names = toText(config.checklists[newCat]) || "New task";
-            run("cat", () => api(`${base}/tasks`, { method: "POST", body: { category: newCat, names } })).then(() => setNewCat(""));
-          }}>{busy.cat ? "Adding..." : "Add with its checklist"}</button>
-        </div>
-      )}
+      <AddList config={config} unused={unusedCats} busy={busy.list}
+        onAdd={(body, save) => run("list", async () => {
+          // Add the tasks first, then send them to Trello in small batches.
+          let r = await api(`${base}/tasks`, { method: "POST", body: { ...body, trello: false } });
+          if (body.trello) {
+            const before = new Set(p.tasks.map((t) => t.id));
+            const ids = r.tasks.filter((t) => !before.has(t.id)).map((t) => t.id);
+            for (let i = 0; i < ids.length; i += TRELLO_BATCH) {
+              r = await api(`${base}/trello`, { method: "POST", body: { taskIds: ids.slice(i, i + TRELLO_BATCH) } });
+            }
+          }
+          if (save) {
+            await api("/api/library", { method: "POST", body: { name: body.category, tasks: body.names } });
+            setInfo(`Added "${body.category}" and saved it to the library.`);
+            onLibrary();
+          }
+          return r;
+        })} />
       <p className="muted small">Tick a task to mark it done. "Add to Trello" puts it in the {config.board?.list || "Backlog"} list as "{p.name} - Category | Task". Ticking a task that's on Trello also completes the card.</p>
     </div>
+  );
+}
+
+// Adds a list to an existing project: a library list (steps prefilled, editable) or a brand new custom one.
+const CUSTOM = "__custom__";
+function AddList({ config, unused, busy, onAdd }) {
+  const [pick, setPick] = useState("");
+  const [name, setName] = useState("");
+  const [steps, setSteps] = useState("");
+  const [save, setSave] = useState(true);
+  const [trello, setTrello] = useState(true);
+  useEffect(() => { setTrello(readSync()); }, []);
+  const choose = (v) => { setPick(v); setName(""); setSteps(v && v !== CUSTOM ? toText(config.checklists[v]) : ""); };
+  const isCustom = pick === CUSTOM;
+  const category = isCustom ? name.trim() : pick;
+  const submit = (e) => {
+    e.preventDefault();
+    if (!category || !countLines(steps)) return;
+    onAdd({ category, names: steps, trello }, isCustom && save);
+    setPick(""); setName(""); setSteps("");
+  };
+  return (
+    <form className="panel" onSubmit={submit} style={{ marginBottom: 14 }}>
+      <h3 style={{ marginTop: 0 }}>Add a list to this project</h3>
+      <label className="field"><span>List</span>
+        <select value={pick} onChange={(e) => choose(e.target.value)}>
+          <option value="">Pick a list</option>
+          {unused.length > 0 && <optgroup label="From the library">{unused.map((c) => <option key={c} value={c}>{c}</option>)}</optgroup>}
+          <option value={CUSTOM}>New custom list...</option>
+        </select>
+      </label>
+      {pick && (
+        <>
+          {isCustom && (
+            <label className="field"><span>List name</span>
+              <input type="text" value={name} maxLength={40} onChange={(e) => setName(e.target.value)} placeholder="e.g. Launch, Content, Maintenance" />
+            </label>
+          )}
+          <label className="field"><span>Steps (one task per line{isCustom ? "" : ", edit for this project"})</span>
+            <textarea value={steps} onChange={(e) => setSteps(e.target.value)} />
+          </label>
+          <div className="row" style={{ marginBottom: 12 }}>
+            {isCustom && (
+              <label className="row small"><input type="checkbox" checked={save} onChange={(e) => setSave(e.target.checked)} /> Save to library for future projects</label>
+            )}
+            <label className="row small"><input type="checkbox" checked={trello} onChange={(e) => setTrello(e.target.checked)} /> Also add these tasks to Trello</label>
+          </div>
+          <button className="btn primary" disabled={busy || !category || !countLines(steps)}>{busy ? "Adding..." : `Add list (${countLines(steps)} tasks)`}</button>
+        </>
+      )}
+    </form>
   );
 }
 
@@ -365,6 +436,9 @@ function EditProject({ p, config, onSaved }) {
 
 function NewProject({ config, onCreated }) {
   const [f, setF] = useState({ name: "", client: "", categories: [], team: [], owners: {}, briefUrl: "", createDrive: true, links: [] });
+  // Custom lists made just for this project: { key, name, tasks, save }
+  const [custom, setCustom] = useState([]);
+  const setCustomField = (key, k, v) => setCustom((cs) => cs.map((c) => (c.key === key ? { ...c, [k]: v } : c)));
   const [lists, setLists] = useState({ [config.general]: toText(config.checklists[config.general]) });
   const [subfolders, setSubfolders] = useState(toText(config.settings.subfolders));
   const [busy, setBusy] = useState(false);
@@ -385,12 +459,19 @@ function NewProject({ config, onCreated }) {
     e.preventDefault();
     setBusy(true); setErr("");
     try {
+      const customs = custom.map((c) => ({ ...c, name: c.name.trim() })).filter((c) => c.name);
       const checklists = Object.fromEntries(shown.map((c) => [c, lists[c] || ""]));
+      const owners = { ...f.owners };
+      for (const c of customs) { checklists[c.name] = c.tasks; owners[c.name] = c.owner || ""; }
       const created = await api("/api/projects", {
         method: "POST",
-        body: { ...f, links: f.links.filter((l) => l.url.trim()), checklists, subfolders },
+        body: { ...f, owners, categories: [...f.categories, ...customs.map((c) => c.name)], links: f.links.filter((l) => l.url.trim()), checklists, subfolders },
       });
-      onCreated(created);
+      // Save the custom lists that were ticked for reuse.
+      for (const c of customs.filter((x) => x.save)) {
+        await api("/api/library", { method: "POST", body: { name: c.name, tasks: c.tasks } });
+      }
+      onCreated(created, customs.some((x) => x.save));
     } catch (e2) {
       setErr(e2.message);
     } finally { setBusy(false); }
@@ -421,6 +502,34 @@ function NewProject({ config, onCreated }) {
           </label>
         </div>
       ))}
+
+      {custom.map((c) => (
+        <div key={c.key} className="panel inset" style={{ marginBottom: 12 }}>
+          <div className="row" style={{ marginBottom: 8 }}>
+            <input type="text" placeholder="List name, e.g. Launch, Content, Maintenance" value={c.name} maxLength={40}
+              onChange={(e) => setCustomField(c.key, "name", e.target.value)} style={{ flex: "1 1 200px" }} aria-label="Custom list name" />
+            <span className="muted small">{countLines(c.tasks)} tasks</span>
+            <button type="button" className="btn small" onClick={() => setCustom((cs) => cs.filter((x) => x.key !== c.key))}>Remove</button>
+          </div>
+          <label className="field"><span>Owner</span>
+            <select value={c.owner || ""} onChange={(e) => setCustomField(c.key, "owner", e.target.value)}>
+              <option value="">Unassigned</option>
+              {config.team.map((t) => <option key={t} value={t}>{t}</option>)}
+            </select>
+          </label>
+          <label className="field"><span>Steps (one task per line)</span>
+            <textarea value={c.tasks} onChange={(e) => setCustomField(c.key, "tasks", e.target.value)} aria-label="Custom list steps" />
+          </label>
+          <label className="row small">
+            <input type="checkbox" checked={c.save} onChange={(e) => setCustomField(c.key, "save", e.target.checked)} />
+            Save to library, so it can be picked for future projects
+          </label>
+        </div>
+      ))}
+      <button type="button" className="btn" style={{ marginBottom: 14 }}
+        onClick={() => setCustom((cs) => [...cs, { key: `${Date.now()}-${cs.length}`, name: "", tasks: "", owner: "", save: true }])}>
+        Add a custom list
+      </button>
 
       <label className="field"><span>Project brief (Google Doc link, optional, can add later)</span>
         <input type="url" value={f.briefUrl} onChange={(e) => set("briefUrl", e.target.value)} placeholder="https://docs.google.com/..." />
@@ -471,8 +580,16 @@ function Settings({ config, onSaved }) {
   const save = async () => {
     setBusy(true); setErr("");
     try {
-      await api("/api/settings", { method: "PUT", body: { team, subfolders, driveParent, lists } });
-      onSaved();
+      const r = await api("/api/settings", { method: "PUT", body: { team, subfolders, driveParent, lists } });
+      // Steps that are new in a list that already existed. Existing projects are never
+      // changed here; the team picks which projects (if any) get these as extra tasks.
+      const low = (x) => x.trim().toLowerCase();
+      const before = new Map(config.settings.lists.map((l) => [low(l.name), new Set(l.tasks.map(low))]));
+      const added = r.settings.lists
+        .filter((l) => before.has(low(l.name)))
+        .map((l) => ({ list: l.name, steps: l.tasks.filter((t) => !before.get(low(l.name)).has(low(t))) }))
+        .filter((a) => a.steps.length);
+      onSaved(added);
     } catch (e) { setErr(e.message); } finally { setBusy(false); }
   };
 
@@ -489,8 +606,9 @@ function Settings({ config, onSaved }) {
       <div className="panel" style={{ marginBottom: 14 }}>
         <h2 style={{ marginTop: 0, fontSize: 18 }}>Task categories and checklists</h2>
         <p className="muted small" style={{ marginTop: 0 }}>
-          Each line is one task. These are the starting to-do lists for new projects; you can still edit them per project.
-          General is added to every project.
+          Each line is one task. These are the starting to-do lists for new projects, including lists saved to the library from a project.
+          General is added to every project. Editing a list here never changes existing projects or their ticks. If you add steps
+          to a list, after saving you can pick which existing projects get them as extra tasks, or skip.
         </p>
         {lists.map((l, i) => (
           <div key={i} className="panel inset" style={{ marginBottom: 12 }}>
@@ -667,24 +785,115 @@ export function ProjectPage() {
   const router = useRouter();
   const project = data.projects.find((p) => p.id === id);
   if (!project) return <div className="panel"><p>That project wasn't found. It may have been removed.</p><Link href="/">Back to projects</Link></div>;
-  return <ProjectView key={project.id} project={project} config={config} onBack={() => { load(); router.push("/"); }} onChange={replaceProject} />;
+  return <ProjectView key={project.id} project={project} config={config} onBack={() => { load(); router.push("/"); }} onChange={replaceProject} onLibrary={load} />;
 }
 
 export function NewProjectPage() {
-  const { config, replaceProject, flash } = useDashboard();
+  const { config, replaceProject, flash, load } = useDashboard();
   const router = useRouter();
   return (
-    <NewProject config={config} onCreated={(p) => {
+    <NewProject config={config} onCreated={(p, librarySaved) => {
       replaceProject(p);
+      if (librarySaved) load();
       flash(`Created "${p.name}".`, `/projects/${p.id}`);
       router.push(`/projects/${p.id}`);
     }} />
   );
 }
 
+// After Settings are saved with new steps in a list, lets the team pick which existing
+// projects get them. Only missing steps are added; nothing else in a project changes.
+function NewStepsOffer({ added, projects, onUpdated, onDone }) {
+  const low = (x) => x.trim().toLowerCase();
+  const rows = added.map((a) => ({
+    ...a,
+    projects: projects
+      .filter((p) => p.categories.some((c) => low(c.name) === low(a.list)))
+      .map((p) => {
+        const cat = p.categories.find((c) => low(c.name) === low(a.list)).name;
+        const have = new Set(p.tasks.filter((t) => t.category === cat).map((t) => low(t.name)));
+        return { p, cat, missing: a.steps.filter((s) => !have.has(low(s))) };
+      })
+      .filter((x) => x.missing.length),
+  })).filter((a) => a.projects.length);
+  const keys = rows.flatMap((a) => a.projects.map((x) => `${a.list}|${x.p.id}`));
+  const [picked, setPicked] = useState([]);
+  const [sync, setSync] = useState(true);
+  const [busy, setBusy] = useState(false);
+  const [err, setErr] = useState("");
+  useEffect(() => { setSync(readSync()); }, []);
+  if (!rows.length) return null;
+  const flip = (k) => setPicked(picked.includes(k) ? picked.filter((x) => x !== k) : [...picked, k]);
+
+  const apply = async () => {
+    setBusy(true); setErr("");
+    let count = 0;
+    try {
+      for (const a of rows) for (const x of a.projects) {
+        if (!picked.includes(`${a.list}|${x.p.id}`)) continue;
+        const base = `/api/projects/${x.p.id}`;
+        let r = await api(`${base}/tasks`, { method: "POST", body: { category: x.cat, names: x.missing, trello: false } });
+        if (sync) {
+          const old = new Set(x.p.tasks.map((t) => t.id));
+          const ids = r.tasks.filter((t) => !old.has(t.id)).map((t) => t.id);
+          for (let i = 0; i < ids.length; i += TRELLO_BATCH) r = await api(`${base}/trello`, { method: "POST", body: { taskIds: ids.slice(i, i + TRELLO_BATCH) } });
+        }
+        onUpdated(r); count++;
+      }
+      onDone(count);
+    } catch (e) { setErr(`${e.message} Projects already updated keep their new tasks.`); } finally { setBusy(false); }
+  };
+
+  return (
+    <div className="panel" style={{ maxWidth: 820, marginBottom: 14 }}>
+      <h2 style={{ marginTop: 0, fontSize: 18 }}>Add the new steps to existing projects?</h2>
+      <p className="muted small" style={{ marginTop: 0 }}>
+        Pick the projects that should get them. Only the missing steps are added at the end of the list. Existing tasks and ticks stay as they are.
+      </p>
+      {err && <div className="error">{err}</div>}
+      {rows.map((a) => (
+        <div key={a.list} className="panel inset" style={{ marginBottom: 10 }}>
+          <strong>{a.list}</strong> <span className="muted small">new: {a.steps.join(", ")}</span>
+          {a.projects.map((x) => {
+            const k = `${a.list}|${x.p.id}`;
+            return (
+              <label key={k} className="row small" style={{ gap: 6, marginTop: 6 }}>
+                <input type="checkbox" checked={picked.includes(k)} onChange={() => flip(k)} aria-label={`Add to ${x.p.name}`} />
+                {x.p.name}{x.p.client ? ` (${x.p.client})` : ""} <span className="muted">{x.p.status}, gets {x.missing.length}</span>
+              </label>
+            );
+          })}
+        </div>
+      ))}
+      <div className="row">
+        <button className="btn small" onClick={() => setPicked(keys)} disabled={busy}>Select all</button>
+        <button className="btn small" onClick={() => setPicked([])} disabled={busy}>Deselect all</button>
+        <label className="row small" style={{ gap: 4 }}>
+          <input type="checkbox" checked={sync} onChange={(e) => setSync(e.target.checked)} /> Also add to Trello
+        </label>
+        <span style={{ flex: 1 }} />
+        <button className="btn small" onClick={() => onDone(0)} disabled={busy}>Skip</button>
+        <button className="btn small primary" onClick={apply} disabled={busy || !picked.length}>
+          {busy ? "Adding..." : `Add to ${picked.length} selected`}
+        </button>
+      </div>
+    </div>
+  );
+}
+
 export function SettingsPage() {
-  const { config, load, flash } = useDashboard();
-  return <Settings key={JSON.stringify(config.settings)} config={config} onSaved={() => { flash("Settings saved. New projects will use them.", "/settings"); load(); }} />;
+  const { config, data, load, flash, replaceProject } = useDashboard();
+  const [added, setAdded] = useState(null);
+  return (
+    <>
+      {added && (
+        <NewStepsOffer added={added} projects={data.projects} onUpdated={replaceProject}
+          onDone={(n) => { setAdded(null); if (n) flash(`Added the new steps to ${n} project list${n > 1 ? "s" : ""}.`, "/settings"); }} />
+      )}
+      <Settings key={JSON.stringify(config.settings)} config={config}
+        onSaved={(a) => { flash("Settings saved. New projects will use them.", "/settings"); setAdded(a.length ? a : null); load(); window.scrollTo(0, 0); }} />
+    </>
+  );
 }
 
 export function WorkloadPage() {

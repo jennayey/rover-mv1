@@ -2,9 +2,9 @@
 
 A small Next.js app for the Web Marketing team.
 
-- **New project:** name, client, team, and which task categories it needs. Every project gets **General**, plus any of **Webflow, Design, SEO, GHL** (or categories you add in Settings). Each category has an owner, and you can edit its to-do list before you create the project.
+- **New project:** name, client, team, and which task categories it needs. Every project gets **General**, plus any of **Webflow, Design, SEO, GHL** (or categories you add in Settings). Each category has an owner, and you can edit its to-do list before you create the project. Click **Add a custom list** for a one-off list, and tick **Save to library** to reuse it on future projects.
 - **Google Drive:** creates the project folder with the subfolders you choose for that project, in My Drive or a shared drive (set in Settings). Use `/` for a folder inside a folder, e.g. `02 Assets/Logos`.
-- **Project view:** click a project to see all its tasks grouped by category. Tick a task to mark it done, rename, delete or add tasks.
+- **Project view:** click a project to see all its tasks grouped by category. Tick a task to mark it done, rename, delete or add tasks. **Add a list to this project** adds a library list or a new custom list later. **Save to library** on a list makes it reusable (or updates the library copy).
 - **Trello:** nothing goes to Trello until you click **Add to Trello** on a task (or **Add all** for a category). The card goes into the board's **Backlog** list, titled `Project - Category | Task`. Ticking a task also completes its Trello card, and completing the card in Trello marks the task done here.
 - **Progress:** per category and per project, from the ticked tasks.
 - **Workload:** per person, active projects, categories owned and open tasks.
@@ -80,7 +80,7 @@ Vercel works the same way (**Add New > Project**, import the repo, add the same 
 ## Settings page
 
 - **Team:** one name per line.
-- **Task categories and checklists:** General is on every project. Add, rename, reorder or remove the others. Each line is one task. Changes apply to new projects only; existing projects are edited in their project view.
+- **Task categories and checklists:** General is on every project. Add, rename, reorder or remove the others. Each line is one task. This includes lists saved to the library from a project. Changes apply to new projects only: existing projects keep their lists and ticks. If you add steps to a list, after **Save settings** a panel lists the existing projects using that list. Pick projects (or **Select all** / **Deselect all**) and click **Add to selected**, or **Skip**. Only the missing steps are added, at the end of the list.
 - **Google Drive:** where project folders go (shared drive or folder link) and the default subfolders.
 
 The starting checklists are examples: Webflow tasks are marked `[SAMPLE]`, and Design, SEO and GHL tasks are marked `[DRAFT]` for the team to refine.
