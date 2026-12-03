@@ -1,13 +1,39 @@
-// Runs the API against a fake in-memory Trello and Drive. No network needed.
+// Runs the API against a fake in-memory Trello and a fake Apps Script. No network needed.
 // Usage: node test/test-core.mjs
 import assert from "node:assert/strict";
 import { handle } from "../lib/core.js";
 
 let n = 0;
 const id = () => (++n).toString(16).padStart(24, "0");
-const board = { id: "b0a4d0000000000000000001", short: "NbSI1IHO", name: "Team Board", url: "https://trello.com/b/x/team", lists: [], cards: [], labels: [] };
+const board = {
+  id: "b0a4d0000000000000000001", name: "Team Board", url: "https://trello.com/b/NbSI1IHO/team",
+  lists: [{ id: "list-info", name: "Info Board" }, { id: "list-backlog", name: "Backlog" }, { id: "list-doing", name: "Doing" }],
+  cards: [],
+};
 const calls = [];
 const driveCalls = [];
+let driveData = {};
+let scriptVersion = 3;
+
+// ---- fake Apps Script, same behavior as apps-script/Code.gs ----
+function appsScript(b) {
+  if (b.secret !== "s3cret") return { ok: false, error: "Not allowed" };
+  const data = driveData;
+  data.projects = data.projects || [];
+  const find = (pid) => { const p = data.projects.find((x) => x.id === pid); if (!p) throw new Error("Project not found"); return p; };
+  const change = (fn) => { try { const r = fn(); return { ok: true, project: r ? JSON.parse(JSON.stringify(r)) : null }; } catch (e) { return { ok: false, error: e.message }; } };
+  switch (b.action) {
+    case "createFolder": return { ok: true, id: "drive1", url: "https://drive.google.com/drive/folders/drive1" };
+    case "getData": return { ok: true, version: scriptVersion, data: JSON.parse(JSON.stringify(data)) };
+    case "saveSettings": return change(() => { data.settings = b.settings; });
+    case "createProject": return change(() => { data.projects.push(b.project); });
+    case "updateProject": return change(() => { const p = find(b.id); for (const k of Object.keys(b.fields)) if (k !== "id" && k !== "tasks") p[k] = b.fields[k]; return p; });
+    case "addTasks": return change(() => { const p = find(b.id); p.tasks = (p.tasks || []).concat(b.tasks); return p; });
+    case "updateTasks": return change(() => { const p = find(b.id); for (const u of b.updates) { const t = p.tasks.find((x) => x.id === u.taskId); if (t) Object.assign(t, u.fields); } return p; });
+    case "deleteTask": return change(() => { const p = find(b.id); p.tasks = p.tasks.filter((x) => x.id !== b.taskId); return p; });
+    default: return { ok: false, error: "Unknown action" };
+  }
+}
 
 globalThis.fetch = async (url, opts = {}) => {
   const u = new URL(url);
@@ -18,23 +44,21 @@ globalThis.fetch = async (url, opts = {}) => {
   if (u.hostname === "script.google.com") {
     const b = JSON.parse(opts.body);
     driveCalls.push(b);
-    if (b.secret !== "s3cret") return ok({ ok: false, error: "Not allowed" });
-    return ok({ ok: true, id: "drive1", url: `https://drive.google.com/drive/folders/drive1` });
+    return ok(appsScript(b));
   }
   assert.equal(p.key, "k"); assert.equal(p.token, "t");
   let r;
-  if (m === "GET" && (r = u.pathname.match(/^\/1\/boards\/NbSI1IHO\/lists$/)))
-    return ok(board.lists.map((l) => ({ ...l, cards: p.cards ? board.cards.filter((c) => c.idList === l.id && !c.closed).sort((a, b) => a.pos - b.pos) : undefined })));
-  if (m === "GET" && u.pathname === "/1/boards/NbSI1IHO/labels") return ok(board.labels);
   if (m === "GET" && u.pathname === "/1/boards/NbSI1IHO") return ok({ id: board.id, name: board.name, url: board.url });
-  if (m === "POST" && u.pathname === "/1/labels") { const l = { id: id(), name: p.name, color: p.color }; board.labels.push(l); return ok(l); }
-  if (m === "POST" && ["/1/lists", "/1/labels"].includes(u.pathname) && p.idBoard !== board.id) return new Response("invalid value for idBoard", { status: 400 });
-  if (m === "POST" && u.pathname === "/1/lists") { const l = { id: id(), name: p.name }; board.lists.push(l); return ok(l); }
-  if (m === "POST" && u.pathname === "/1/cards") { const c = { id: id(), idList: p.idList, name: p.name, desc: p.desc || "", pos: Number(p.pos) || board.cards.length * 10000, dueComplete: false, idLabels: [], closed: false }; board.cards.push(c); return ok(c); }
-  if ((r = u.pathname.match(/^\/1\/cards\/(\w+)$/))) {
+  if (m === "GET" && u.pathname === "/1/boards/NbSI1IHO/lists") return ok(board.lists);
+  if (m === "GET" && u.pathname === "/1/boards/NbSI1IHO/cards") return ok(board.cards.filter((c) => !c.closed));
+  if (m === "POST" && u.pathname === "/1/lists") throw new Error("The dashboard must never create Trello lists");
+  if (m === "POST" && u.pathname === "/1/cards") {
+    const c = { id: id(), idList: p.idList, name: p.name, desc: p.desc, dueComplete: p.dueComplete === "true", shortUrl: `https://trello.com/c/${n}`, closed: false };
+    board.cards.push(c); return ok(c);
+  }
+  if ((r = u.pathname.match(/^\/1\/cards\/(\w+)$/)) && m === "PUT") {
     const c = board.cards.find((x) => x.id === r[1]);
-    if (!c) return new Response("not found", { status: 404 });
-    if (m === "PUT") Object.assign(c, { desc: p.desc ?? c.desc, pos: p.pos ? Number(p.pos) : c.pos, closed: p.closed === "true" ? true : c.closed });
+    if (p.dueComplete !== undefined) c.dueComplete = p.dueComplete === "true";
     return ok(c);
   }
   return new Response(`unhandled ${m} ${u.pathname}`, { status: 500 });
@@ -50,120 +74,147 @@ const call = async (method, path, body, pass = "pw") => {
 assert.equal((await call("GET", "/api/dashboard", null, "nope")).status, 401);
 assert.equal((await call("GET", "/api/check")).status, 200);
 
-// first load seeds settings on the board
+// old Apps Script is caught with a clear message
+scriptVersion = 1;
 let r = await call("GET", "/api/dashboard");
+assert.equal(r.status, 502);
+assert.match(r.data.error, /out of date/);
+scriptVersion = 3;
+
+// first load: defaults
+r = await call("GET", "/api/dashboard");
 assert.equal(r.status, 200, JSON.stringify(r.data));
 assert.equal(r.data.settings.team.length, 5);
 assert.deepEqual(r.data.settings.lists.map((l) => l.name), ["General", "Webflow", "Design", "SEO", "GHL"]);
-assert.ok(r.data.settings.lists[1].tasks.length > 10);
-assert.equal(r.data.driveEnabled, true);
-assert.ok(board.lists.some((l) => l.name === "Dashboard: Settings"));
+assert.equal(r.data.board.list, "Backlog");
 
-// save settings: team, rename/add/remove lists, reorder, subfolders
+// settings
 r = await call("PUT", "/api/settings", {
-  team: "Jenna\nAna\nBen\nCy\nDee\n\n",
-  subfolders: "Brief\nAssets",
-  lists: [
-    { name: "Webflow", tasks: "Build\nLaunch" },
-    { name: "General", tasks: "Kickoff\nHandover" },
-    { name: "SEO", tasks: "Audit\nKeywords" },
-    { name: "GHL", tasks: "Pipeline" },
-    { name: "Design", tasks: "Wireframes" },
-  ],
+  team: "Jenna\nAna\nBen\nCy\nDee",
+  subfolders: "01 Brief\n02 Assets\n02 Assets/Logos",
+  lists: [{ name: "Webflow", tasks: "Build\nLaunch" }, { name: "general", tasks: "Kickoff\nHandover" }, { name: "SEO", tasks: "Audit\nKeywords" }, { name: "GHL", tasks: "Pipeline" }],
 });
 assert.equal(r.status, 200, JSON.stringify(r.data));
-r = await call("GET", "/api/dashboard");
-assert.deepEqual(r.data.settings.team, ["Jenna", "Ana", "Ben", "Cy", "Dee"]);
-assert.deepEqual(r.data.settings.subfolders, ["Brief", "Assets"]);
-assert.deepEqual(r.data.settings.lists.map((l) => l.name), ["General", "Webflow", "SEO", "GHL", "Design"]);
-assert.deepEqual(r.data.settings.lists[0].tasks, ["Kickoff", "Handover"]);
-// remove a list
-r = await call("PUT", "/api/settings", { team: ["Jenna", "Ana", "Ben", "Cy", "Dee"], subfolders: ["Brief", "Assets"], lists: [{ name: "General", tasks: ["Kickoff", "Handover"] }, { name: "Webflow", tasks: ["Build", "Launch"] }, { name: "SEO", tasks: ["Audit", "Keywords"] }, { name: "GHL", tasks: ["Pipeline"] }] });
-r = await call("GET", "/api/dashboard");
 assert.deepEqual(r.data.settings.lists.map((l) => l.name), ["General", "Webflow", "SEO", "GHL"]);
-assert.equal((await call("PUT", "/api/settings", { lists: [{ name: "SEO" }, { name: "seo" }] })).status, 400);
-// General is kept even if left out
-r = await call("PUT", "/api/settings", { team: "Jenna\nAna\nBen\nCy\nDee", subfolders: "Brief\nAssets", lists: [{ name: "Webflow", tasks: "Build\nLaunch" }, { name: "SEO", tasks: "Audit\nKeywords" }, { name: "GHL", tasks: "Pipeline" }] });
-r = await call("GET", "/api/dashboard");
-assert.equal(r.data.settings.lists[0].name, "General");
-await call("PUT", "/api/settings", { team: "Jenna\nAna\nBen\nCy\nDee", subfolders: "Brief\nAssets", lists: [{ name: "General", tasks: "Kickoff\nHandover" }, { name: "Webflow", tasks: "Build\nLaunch" }, { name: "SEO", tasks: "Audit\nKeywords" }, { name: "GHL", tasks: "Pipeline" }] });
+assert.deepEqual(r.data.settings.subfolders, ["01 Brief", "02 Assets", "02 Assets/Logos"]);
+assert.equal((await call("PUT", "/api/settings", { driveParent: "not a link!" })).status, 400);
+r = await call("PUT", "/api/settings", {
+  team: "Jenna\nAna\nBen\nCy\nDee", subfolders: "01 Brief", driveParent: "https://drive.google.com/drive/u/0/folders/0AbCdEfGhIjKlUk9PVA",
+  lists: [{ name: "Webflow", tasks: "Build\nLaunch" }, { name: "general", tasks: "Kickoff\nHandover" }, { name: "SEO", tasks: "Audit\nKeywords" }, { name: "GHL", tasks: "Pipeline" }],
+});
+assert.equal(r.status, 200, JSON.stringify(r.data));
 
 // validation
-assert.equal((await call("POST", "/api/projects", { name: "", services: ["SEO"] })).status, 400);
-assert.equal((await call("POST", "/api/projects", { name: "X", services: ["SEO"], briefUrl: "javascript:alert(1)" })).status, 400);
+assert.equal((await call("POST", "/api/projects", { name: "" })).status, 400);
+assert.equal((await call("POST", "/api/projects", { name: "X", briefUrl: "javascript:alert(1)" })).status, 400);
 
-// create
+// create: tasks stored in Drive, NOTHING created in Trello, custom subfolders used
+const cardsBefore = board.cards.length;
 r = await call("POST", "/api/projects", {
-  name: "Acme Bakery", client: "Acme", services: ["Webflow", "SEO", "Nonsense"], team: ["Ana", "Ben"],
-  owners: { General: "Ana", Webflow: "Ana", SEO: "Ben" }, createDrive: true, briefUrl: "https://docs.google.com/document/d/abc",
+  name: "Acme Bakery", client: "Acme", categories: ["Webflow", "SEO", "Nonsense"], team: ["Ana", "Ben"],
+  owners: { General: "Ana", Webflow: "Ana", SEO: "Ben" }, createDrive: true, subfolders: "Brief\nPhotos/Raw",
   checklists: { SEO: ["Audit", "Keywords", "Report"] },
 });
 assert.equal(r.status, 201, JSON.stringify(r.data));
 const proj = r.data;
+assert.equal(board.cards.length, cardsBefore);
 assert.equal(proj.driveFolderUrl, "https://drive.google.com/drive/folders/drive1");
-assert.deepEqual(board.lists.map((l) => l.name).filter((n) => n.startsWith("Acme")), ["Acme Bakery | General", "Acme Bakery | Webflow", "Acme Bakery | SEO"]);
-assert.deepEqual(driveCalls.at(-1).subfolders, ["Brief", "Assets"]);
-assert.ok(board.labels.some((l) => l.name === "Done"));
-const listId = (n) => proj.services.find((s) => s.name === n).listId;
-assert.deepEqual(proj.tasks.filter((t) => t.listId === listId("SEO")).map((t) => t.name), ["Audit", "Keywords", "Report"]);
-assert.deepEqual(proj.tasks.filter((t) => t.listId === listId("General")).map((t) => t.name), ["Kickoff", "Handover"]);
-assert.deepEqual(proj.tasks.filter((t) => t.listId === listId("Webflow")).map((t) => t.name), ["Build", "Launch"]);
+assert.deepEqual(driveCalls.findLast((c) => c.action === "createFolder").subfolders, ["Brief", "Photos/Raw"]);
+assert.equal(driveCalls.findLast((c) => c.action === "createFolder").parentId, "0AbCdEfGhIjKlUk9PVA");
+assert.deepEqual(proj.categories.map((c) => [c.name, c.owner, c.total]), [["General", "Ana", 2], ["Webflow", "Ana", 2], ["SEO", "Ben", 3]]);
+assert.deepEqual(proj.tasks.filter((t) => t.category === "SEO").map((t) => t.name), ["Audit", "Keywords", "Report"]);
+assert.ok(proj.tasks.every((t) => !t.done && !t.trello));
+assert.equal((await call("POST", "/api/projects", { name: "acme bakery" })).status, 409);
 
-// duplicate name
-assert.equal((await call("POST", "/api/projects", { name: "acme bakery", services: ["SEO"] })).status, 409);
-
-// cards in batches
-for (let i = 0; i < proj.tasks.length; i += 20) {
-  const b = await call("POST", "/api/cards", { cards: proj.tasks.slice(i, i + 20) });
-  assert.equal(b.status, 200, JSON.stringify(b.data));
-}
-assert.equal((await call("POST", "/api/cards", { cards: Array(26).fill(proj.tasks[0]) })).status, 400);
-for (const n of ["Dashboard: Projects", "Dashboard: Settings"])
-  assert.equal((await call("POST", "/api/cards", { cards: [{ listId: board.lists.find((l) => l.name === n).id, name: "sneaky" }] })).status, 400);
-
-// mark some done: one via complete, one via Done label
-const seoCards = board.cards.filter((c) => c.idList === listId("SEO"));
-seoCards[0].dueComplete = true;
-const webCards = board.cards.filter((c) => c.idList === listId("Webflow"));
-webCards[0].idLabels = [board.labels.find((l) => l.name === "Done").id];
-
-r = await call("GET", "/api/dashboard");
-assert.equal(r.status, 200);
-const p = r.data.projects[0];
-assert.equal(p.name, "Acme Bakery");
-const seo = p.services.find((s) => s.name === "SEO");
-assert.deepEqual([seo.done, seo.total, seo.percent], [1, 3, 33]);
-const web = p.services.find((s) => s.name === "Webflow");
-assert.equal(web.done, 1);
-assert.equal(web.total, webCards.length);
-const ana = r.data.workload.find((w) => w.name === "Ana");
-assert.deepEqual([ana.activeProjects, ana.ownedLists, ana.openTasks], [1, 2, webCards.length - 1 + 2]);
-assert.equal(r.data.workload.find((w) => w.name === "Dee").activeProjects, 0);
-
-// update
-r = await call("PATCH", `/api/projects/${p.id}`, { team: ["Ana", "Cy"], owners: { SEO: "Cy" }, links: [{ label: "Figma", url: "https://figma.com/x" }, { label: "", url: "" }], status: "on hold" });
+// mark done / not done in the dashboard
+const audit = proj.tasks.find((t) => t.name === "Audit");
+r = await call("PATCH", `/api/projects/${proj.id}/tasks/${audit.id}`, { done: true });
 assert.equal(r.status, 200, JSON.stringify(r.data));
+assert.equal(r.data.tasks.find((t) => t.id === audit.id).done, true);
+assert.deepEqual([r.data.categories.find((c) => c.name === "SEO").done, r.data.percent], [1, 14]);
+r = await call("PATCH", `/api/projects/${proj.id}/tasks/${audit.id}`, { done: false });
+assert.equal(r.data.tasks.find((t) => t.id === audit.id).done, false);
+
+// add to Trello: one card per task in Backlog, titled "Project - Category | Task"; never twice
+const kickoff = proj.tasks.find((t) => t.name === "Kickoff");
+r = await call("POST", `/api/projects/${proj.id}/trello`, { taskIds: [kickoff.id, audit.id] });
+assert.equal(r.status, 200, JSON.stringify(r.data));
+const newCards = board.cards.slice(cardsBefore);
+assert.deepEqual(newCards.map((c) => [c.name, c.idList]), [["Acme Bakery - General | Kickoff", "list-backlog"], ["Acme Bakery - SEO | Audit", "list-backlog"]]);
+assert.match(newCards[0].desc, /drive.google.com/);
+const k2 = r.data.tasks.find((t) => t.id === kickoff.id);
+assert.deepEqual([k2.trello.state, k2.trello.list], ["open", "Backlog"]);
+await call("POST", `/api/projects/${proj.id}/trello`, { taskIds: [kickoff.id] });
+assert.equal(board.cards.length, cardsBefore + 2);
+
+// done syncs both ways for Trello tasks
+r = await call("PATCH", `/api/projects/${proj.id}/tasks/${kickoff.id}`, { done: true });
+assert.equal(newCards[0].dueComplete, true);
+newCards[1].dueComplete = true; // completed in Trello
+newCards[1].idList = "list-doing"; // and moved
 r = await call("GET", "/api/dashboard");
-const p2 = r.data.projects[0];
-assert.deepEqual(p2.team, ["Ana", "Cy"]);
-assert.equal(p2.services.find((s) => s.name === "SEO").owner, "Cy");
-assert.deepEqual(p2.links, [{ label: "Figma", url: "https://figma.com/x" }]);
-assert.equal(p2.status, "on hold");
+let p = r.data.projects[0];
+const a3 = p.tasks.find((t) => t.id === audit.id);
+assert.deepEqual([a3.done, a3.trello.list], [true, "Doing"]);
+newCards[1].closed = true; // archived in Trello
+r = await call("GET", "/api/dashboard");
+assert.equal(r.data.projects[0].tasks.find((t) => t.id === audit.id).trello.state, "missing");
+
+// missing Backlog list gives a clear error and creates nothing
+board.lists = board.lists.filter((l) => l.name !== "Backlog");
+const launch = proj.tasks.find((t) => t.name === "Launch");
+r = await call("POST", `/api/projects/${proj.id}/trello`, { taskIds: [launch.id] });
+assert.equal(r.status, 400);
+assert.match(r.data.error, /Backlog/);
+board.lists.push({ id: "list-backlog", name: "Backlog" });
+assert.equal((await call("POST", `/api/projects/${proj.id}/trello`, { taskIds: Array(21).fill(0).map((_, i) => `x${i}`) })).status, 200);
+
+// add, rename, delete tasks; add to a new category
+r = await call("POST", `/api/projects/${proj.id}/tasks`, { category: "SEO", names: "Backlinks\nSchema" });
+assert.equal(r.status, 201, JSON.stringify(r.data));
+assert.equal(r.data.categories.find((c) => c.name === "SEO").total, 5);
+// add a task and send it straight to Trello
+const before = board.cards.length;
+r = await call("POST", `/api/projects/${proj.id}/tasks`, { category: "SEO", name: "Fix 404s", trello: true });
+assert.equal(r.status, 201, JSON.stringify(r.data));
+assert.equal(board.cards.length, before + 1);
+assert.equal(board.cards.at(-1).name, "Acme Bakery - SEO | Fix 404s");
+assert.equal(r.data.tasks.find((t) => t.name === "Fix 404s").trello.list, "Backlog");
+r = await call("DELETE", `/api/projects/${proj.id}/tasks/${r.data.tasks.find((t) => t.name === "Fix 404s").id}`);
+r = await call("POST", `/api/projects/${proj.id}/tasks`, { category: "Design", name: "Moodboard" });
+assert.deepEqual(r.data.categories.map((c) => c.name), ["General", "Webflow", "SEO", "Design"]);
+const mood = r.data.tasks.find((t) => t.name === "Moodboard");
+r = await call("PATCH", `/api/projects/${proj.id}/tasks/${mood.id}`, { name: "Moodboard v2" });
+assert.equal(r.data.tasks.find((t) => t.id === mood.id).name, "Moodboard v2");
+assert.equal((await call("PATCH", `/api/projects/${proj.id}/tasks/${mood.id}`, { name: " " })).status, 400);
+r = await call("DELETE", `/api/projects/${proj.id}/tasks/${mood.id}`);
+assert.ok(!r.data.tasks.some((t) => t.id === mood.id));
+assert.equal((await call("POST", `/api/projects/${proj.id}/tasks`, { category: "SEO", names: "" })).status, 400);
+
+// project details, owners, workload
+r = await call("PATCH", `/api/projects/${proj.id}`, { team: ["Ana", "Cy"], owners: { SEO: "Cy" }, links: [{ label: "Figma", url: "https://figma.com/x" }, { label: "", url: "" }], status: "on hold" });
+assert.equal(r.status, 200, JSON.stringify(r.data));
+assert.equal(r.data.tasks.length, 9);
+r = await call("GET", "/api/dashboard");
+p = r.data.projects[0];
+assert.deepEqual(p.team, ["Ana", "Cy"]);
+assert.equal(p.categories.find((c) => c.name === "SEO").owner, "Cy");
+assert.deepEqual(p.links, [{ label: "Figma", url: "https://figma.com/x" }]);
+const cy = r.data.workload.find((w) => w.name === "Cy");
+assert.deepEqual([cy.activeProjects, cy.ownedLists, cy.openTasks], [1, 1, 4]);
 assert.equal(r.data.workload.find((w) => w.name === "Ben").activeProjects, 0);
 
-// meta card description is readable in Trello too
-const metaCard = board.cards.find((c) => c.id === p.id);
-assert.match(metaCard.desc, /\*\*Client:\*\* Acme/);
-
-// Drive on an existing project without one
-r = await call("POST", "/api/projects", { name: "No Drive Co", services: ["GHL"], createDrive: false });
-assert.deepEqual(r.data.services.map((s) => s.name), ["General", "GHL"]);
+// Drive folder later with its own subfolders
+r = await call("POST", "/api/projects", { name: "No Drive Co", categories: ["GHL"], createDrive: false });
+assert.deepEqual(r.data.categories.map((c) => c.name), ["General", "GHL"]);
 assert.equal(r.data.driveFolderUrl, "");
-r = await call("POST", `/api/projects/${r.data.id}/drive`);
+r = await call("POST", `/api/projects/${r.data.id}/drive`, { subfolders: "Only This" });
 assert.equal(r.data.driveFolderUrl, "https://drive.google.com/drive/folders/drive1");
+assert.deepEqual(driveCalls.findLast((c) => c.action === "createFolder").subfolders, ["Only This"]);
 
-// bad id
-assert.equal((await call("PATCH", "/api/projects/../../x", {})).status, 404);
-assert.equal((await call("PATCH", "/api/projects/zzz", {})).status, 400);
+// bad ids
+assert.equal((await call("PATCH", "/api/projects/zz", {})).status, 400);
+assert.equal((await call("PATCH", "/api/projects/aaaaaaaa-0000", {})).status, 404);
+assert.equal((await call("PATCH", `/api/projects/${proj.id}/tasks/nope`, { done: true })).status, 404);
 
 console.log(`All API tests passed (${calls.length} fake API calls).`);

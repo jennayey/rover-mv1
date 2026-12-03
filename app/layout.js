@@ -1,14 +1,15 @@
 import "./globals.css";
+import { Shell } from "./_components/dashboard.js";
 
 export const metadata = {
   title: "Project Dashboard",
-  description: "Web Dev, SEO and GHL projects, Trello progress, Drive links and team workload.",
+  description: "Projects, tasks, Drive folders, Trello cards and team workload for the Web Marketing team.",
 };
 
 export default function RootLayout({ children }) {
   return (
     <html lang="en">
-      <body>{children}</body>
+      <body><Shell>{children}</Shell></body>
     </html>
   );
 }

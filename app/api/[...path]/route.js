@@ -9,3 +9,4 @@ export const GET = run;
 export const POST = run;
 export const PATCH = run;
 export const PUT = run;
+export const DELETE = run;

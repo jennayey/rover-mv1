@@ -2,20 +2,16 @@
 
 A small Next.js app for the Web Marketing team.
 
-- **New project:** name, client, team, and which lists it needs. Every project gets a **General** list, plus any of **Webflow, Design, SEO, GHL** (or lists you add in Settings). Each list can have an owner, and you can edit its to-do list before you create the project.
-- **Google Drive:** one button creates the project folder (with subfolders) and saves its link. You can also create it later from the project card.
-- **Trello:** one shared board. Each project gets one list per category, for example `Acme Bakery | General`, `Acme Bakery | Webflow`, `Acme Bakery | SEO`, with one card per task.
-- **Progress:** per list, read live from Trello (done cards out of total).
-- **Workload:** per person, the number of active projects, lists owned and open tasks.
-- **Settings page:** edit the team, the list categories and their checklists, and the Drive subfolders. No code changes needed.
-- **Links:** Drive folder, Project Brief doc, Trello and any other links, kept together.
+- **New project:** name, client, team, and which task categories it needs. Every project gets **General**, plus any of **Webflow, Design, SEO, GHL** (or categories you add in Settings). Each category has an owner, and you can edit its to-do list before you create the project.
+- **Google Drive:** creates the project folder with the subfolders you choose for that project, in My Drive or a shared drive (set in Settings). Use `/` for a folder inside a folder, e.g. `02 Assets/Logos`.
+- **Project view:** click a project to see all its tasks grouped by category. Tick a task to mark it done, rename, delete or add tasks.
+- **Trello:** nothing goes to Trello until you click **Add to Trello** on a task (or **Add all** for a category). The card goes into the board's **Backlog** list, titled `Project - Category | Task`. Ticking a task also completes its Trello card, and completing the card in Trello marks the task done here.
+- **Progress:** per category and per project, from the ticked tasks.
+- **Workload:** per person, active projects, categories owned and open tasks.
+- **Settings page:** team, task categories and checklists, Drive location and default subfolders.
 - **Access:** one shared team passcode. No accounts.
 
-There is no database. Everything is stored on your Trello board:
-- `Dashboard: Projects`: one card per project with its details.
-- `Dashboard: Settings`: the team, Drive subfolders and one card per list category (`List: Webflow` etc., one task per line).
-
-You can drag these two lists to the far right of the board, but please don't rename them or edit the project cards by hand. Editing the Settings cards in Trello is fine.
+There is no database. The dashboard's data (settings, projects and tasks) lives in one private file in your Google Drive, `Rover Dashboard Data (do not delete).json`, managed by your Apps Script. The Trello board only gets the cards you send.
 
 ![Projects](docs/projects.png)
 
@@ -27,13 +23,9 @@ Everything here can run free:
 - **Hosting on Netlify Free:** Netlify says the Free plan can be used for commercial projects ([Netlify Free plan](https://www.netlify.com/blog/introducing-netlify-free-plan/)). It includes 125,000 function calls a month, far more than a 5-person team needs.
 - **Vercel:** works too, but the free Hobby plan is for personal, non-commercial use ([Vercel fair use](https://vercel.com/docs/limits/fair-use-guidelines)), so a business tool would need Vercel Pro.
 
-## How "done" works in Trello
+## Trello Backlog list
 
-A task card counts as done when **either**:
-- it is marked complete in Trello (the checkbox on the card), **or**
-- it has the green **Done** label (the dashboard creates this label for you).
-
-Keep cards in their project list. Moving a card to another list moves it out of that list's progress.
+Your board needs an open list called **Backlog** (set `TRELLO_LIST_NAME` to use another name). Cards can be moved to any list afterwards; the project view shows which list each card is in now.
 
 ## Setup (about 30 minutes, once)
 
@@ -46,17 +38,16 @@ Keep cards in their project list. Moving a card to another list moves it out of 
 
 The token acts as your Trello account, so keep it secret. Put it only in `.env.local` on your computer and in your host's environment variables. Never in the code or in chat.
 
-### 2. Google Drive folder service (Apps Script, free)
-This creates folders as your own Google account. No Google Cloud setup is needed.
+### 2. Google Apps Script (free, required)
+This creates project folders and stores the dashboard's settings and project details in a private file in your Drive, all as your own Google account. No Google Cloud setup is needed.
 1. Go to https://script.google.com, click **New project**, and paste in `apps-script/Code.gs`.
 2. Set `SECRET` at the top to a long random string.
-3. Optional: set `PARENT_FOLDER_ID` to the folder new project folders should go in (the id is the end of the folder URL: `drive.google.com/drive/folders/<ID>`). Leave it empty to use the top of your My Drive. You can change it later.
+3. Where project folders go is set on the dashboard's **Settings** page (paste a shared drive or folder link). Your Google account needs permission to add files there.
 4. Click **Deploy > New deployment**, choose type **Web app**, set **Execute as: Me** and **Who has access: Anyone**, then **Deploy** and approve the permissions.
 5. Copy the **Web app URL** (ends in `/exec`): this is `DRIVE_SCRIPT_URL`. The secret you set is `DRIVE_SECRET`.
 
 If you change the script later, use **Deploy > Manage deployments > Edit > Version: New version** so the URL stays the same.
 
-Drive is optional. Without it, the dashboard still works and you can paste folder links by hand.
 
 ### 3. Run it on your computer
 Needs [Node.js](https://nodejs.org) 20 or newer.
@@ -66,7 +57,7 @@ npm install
 cp .env.example .env.local     # then fill in the values
 npm run dev                    # open http://localhost:3000
 ```
-The first time it loads, it adds the `Dashboard: Settings` and `Dashboard: Projects` lists and the green `Done` label to your board.
+The first time you save Settings or create a project, the Apps Script creates its data file in your Drive.
 
 ### 4. Put it online (free, Netlify)
 1. Put this folder in a private GitHub repo.
@@ -80,18 +71,19 @@ The first time it loads, it adds the `Dashboard: Settings` and `Dashboard: Proje
 | `TRELLO_KEY` | From step 1 |
 | `TRELLO_TOKEN` | From step 1 |
 | `TRELLO_BOARD_ID` | From step 1 |
-| `DRIVE_SCRIPT_URL` | From step 2 (optional) |
-| `DRIVE_SECRET` | From step 2 (optional) |
+| `DRIVE_SCRIPT_URL` | From step 2 |
+| `DRIVE_SECRET` | From step 2 |
+| `TRELLO_LIST_NAME` | Optional, defaults to `Backlog` |
 
 Vercel works the same way (**Add New > Project**, import the repo, add the same variables).
 
 ## Settings page
 
 - **Team:** one name per line.
-- **Lists and checklists:** General is on every project. Add, rename, reorder or remove the other lists. Each line in a checklist becomes a Trello card. Changes apply to new projects only.
-- **Drive subfolders:** created inside each new project folder.
+- **Task categories and checklists:** General is on every project. Add, rename, reorder or remove the others. Each line is one task. Changes apply to new projects only; existing projects are edited in their project view.
+- **Google Drive:** where project folders go (shared drive or folder link) and the default subfolders.
 
-The starting checklists are examples: Webflow tasks are marked `[SAMPLE]`, and Design, SEO and GHL tasks are marked `[DRAFT]` for the team to refine. `config/checklists.js` only holds these first-run defaults.
+The starting checklists are examples: Webflow tasks are marked `[SAMPLE]`, and Design, SEO and GHL tasks are marked `[DRAFT]` for the team to refine.
 
 ## Project Brief
 
@@ -107,4 +99,3 @@ npm test    # API tests with a fake Trello and Drive, no keys needed
 
 - The passcode is shared, so anyone with it can add and edit projects. Change it in your host's settings if someone leaves.
 - Renaming a project in Trello does not rename the Drive folder.
-- Each checklist can hold about 16,000 characters (one Trello card description), which is a few hundred tasks.

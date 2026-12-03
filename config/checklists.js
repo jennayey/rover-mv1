@@ -1,8 +1,7 @@
-// FIRST-RUN DEFAULTS ONLY.
-// The first time the dashboard connects to your Trello board, it copies these
-// into a "Dashboard: Settings" list on the board. After that, edit everything
-// on the dashboard's Settings page (or directly on those Trello cards).
-// Changing this file later does nothing unless that Settings list is deleted.
+// DEFAULTS ONLY.
+// The dashboard shows these until you first press "Save settings" on the
+// Settings page. After that, settings live in a private file in your Google
+// Drive (via the Apps Script), and changing this file does nothing.
 
 export const GENERAL = "General";
 
