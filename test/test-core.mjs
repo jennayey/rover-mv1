@@ -14,6 +14,7 @@ const calls = [];
 const driveCalls = [];
 let driveData = {};
 let scriptVersion = 3;
+let trelloDown = false;
 
 // ---- fake Apps Script, same behavior as apps-script/Code.gs ----
 function appsScript(b) {
@@ -61,6 +62,12 @@ globalThis.fetch = async (url, opts = {}) => {
     if (p.dueComplete !== undefined) c.dueComplete = p.dueComplete === "true";
     return ok(c);
   }
+  if ((r = u.pathname.match(/^\/1\/cards\/(\w+)$/)) && m === "DELETE") {
+    if (trelloDown) return new Response("server error", { status: 500 });
+    const i = board.cards.findIndex((x) => x.id === r[1]);
+    if (i < 0) return new Response("The requested resource was not found.", { status: 404 });
+    board.cards.splice(i, 1); return ok({ limits: {} });
+  }
   return new Response(`unhandled ${m} ${u.pathname}`, { status: 500 });
 };
 
@@ -87,6 +94,24 @@ assert.equal(r.status, 200, JSON.stringify(r.data));
 assert.equal(r.data.settings.team.length, 5);
 assert.deepEqual(r.data.settings.lists.map((l) => l.name), ["General", "Webflow", "Design", "SEO", "GHL"]);
 assert.equal(r.data.board.list, "Backlog");
+
+// Design list has three types with the approved steps
+{
+  const design = r.data.settings.lists.find((l) => l.name === "Design");
+  assert.deepEqual(design.types.map((t) => [t.name, t.tasks.length]), [["Website", 14], ["Web app", 11], ["Mobile app", 13]]);
+  assert.equal(design.tasks.length, 14);
+  assert.ok(!JSON.stringify(design).includes("[DRAFT]"));
+}
+// a saved, untouched [DRAFT] Design list is upgraded in the library on load
+driveData.settings = { team: ["Jenna"], subfolders: [], lists: [{ name: "General", tasks: ["Kickoff"] }, { name: "Design", tasks: ["[DRAFT] Moodboard", "[DRAFT] Wireframes"] }] };
+r = await call("GET", "/api/dashboard");
+assert.equal(r.data.settings.lists.find((l) => l.name === "Design").types.length, 3);
+// an edited Design list is left alone
+driveData.settings.lists[1].tasks = ["Our own step", "[DRAFT] Wireframes"];
+r = await call("GET", "/api/dashboard");
+assert.deepEqual(r.data.settings.lists.find((l) => l.name === "Design").tasks, ["Our own step", "[DRAFT] Wireframes"]);
+delete driveData.settings;
+r = await call("GET", "/api/dashboard");
 
 // settings
 r = await call("PUT", "/api/settings", {
@@ -181,7 +206,40 @@ assert.equal(r.status, 201, JSON.stringify(r.data));
 assert.equal(board.cards.length, before + 1);
 assert.equal(board.cards.at(-1).name, "Acme Bakery - SEO | Fix 404s");
 assert.equal(r.data.tasks.find((t) => t.name === "Fix 404s").trello.list, "Backlog");
-r = await call("DELETE", `/api/projects/${proj.id}/tasks/${r.data.tasks.find((t) => t.name === "Fix 404s").id}`);
+// deleting a task deletes its Trello card for good
+const fix = r.data.tasks.find((t) => t.name === "Fix 404s");
+r = await call("DELETE", `/api/projects/${proj.id}/tasks/${fix.id}`);
+assert.equal(r.status, 200, JSON.stringify(r.data));
+assert.ok(!r.data.tasks.some((t) => t.id === fix.id));
+assert.ok(!board.cards.some((c) => c.id === fix.trelloCardId), "card should be deleted in Trello");
+assert.equal(board.cards.length, before);
+// card already gone in Trello: the dashboard delete still works
+r = await call("POST", `/api/projects/${proj.id}/tasks`, { category: "SEO", name: "Gone card", trello: true });
+const gone = r.data.tasks.find((t) => t.name === "Gone card");
+board.cards = board.cards.filter((c) => c.id !== gone.trelloCardId);
+r = await call("DELETE", `/api/projects/${proj.id}/tasks/${gone.id}`);
+assert.equal(r.status, 200, JSON.stringify(r.data));
+assert.ok(!r.data.tasks.some((t) => t.id === gone.id));
+// archived card is deleted too
+r = await call("POST", `/api/projects/${proj.id}/tasks`, { category: "SEO", name: "Archived card", trello: true });
+const arch = r.data.tasks.find((t) => t.name === "Archived card");
+board.cards.find((c) => c.id === arch.trelloCardId).closed = true;
+r = await call("GET", `/api/dashboard`);
+assert.equal(r.data.projects.find((x) => x.id === proj.id).tasks.find((t) => t.id === arch.id).trello.state, "missing");
+r = await call("DELETE", `/api/projects/${proj.id}/tasks/${arch.id}`);
+assert.equal(r.status, 200, JSON.stringify(r.data));
+assert.ok(!board.cards.some((c) => c.id === arch.trelloCardId));
+// Trello error: task is kept
+r = await call("POST", `/api/projects/${proj.id}/tasks`, { category: "SEO", name: "Keep me", trello: true });
+const keep = r.data.tasks.find((t) => t.name === "Keep me");
+trelloDown = true;
+r = await call("DELETE", `/api/projects/${proj.id}/tasks/${keep.id}`);
+trelloDown = false;
+assert.equal(r.status, 502);
+assert.match(r.data.error, /task was kept/);
+r = await call("DELETE", `/api/projects/${proj.id}/tasks/${keep.id}`);
+assert.equal(r.status, 200, JSON.stringify(r.data));
+assert.ok(!board.cards.some((c) => c.id === keep.trelloCardId));
 r = await call("POST", `/api/projects/${proj.id}/tasks`, { category: "Design", name: "Moodboard" });
 assert.deepEqual(r.data.categories.map((c) => c.name), ["General", "Webflow", "SEO", "Nonsense", "Design"]);
 const mood = r.data.tasks.find((t) => t.name === "Moodboard");
@@ -234,6 +292,41 @@ r = await call("GET", "/api/dashboard");
 assert.equal(r.data.settings.lists.filter((l) => l.name.toLowerCase() === "launch party").length, 1);
 assert.equal(r.data.settings.lists.find((l) => l.name === "Launch Party").tasks.length, 3);
 assert.equal((await call("POST", "/api/library", { name: " " })).status, 400);
+
+// design types: settings round trip, new project with a type, add Design later with a type
+{
+  let d = await call("GET", "/api/dashboard");
+  const lists = d.data.settings.lists.filter((l) => l.name !== "Design");
+  lists.push({ name: "Design", types: [{ name: "Website", tasks: "Brief\nBuild" }, { name: "Web app", tasks: "Personas\nFlows\nHandoff" }, { name: "Mobile app", tasks: "Icon" }] });
+  d = await call("PUT", "/api/settings", { ...d.data.settings, lists });
+  assert.equal(d.status, 200, JSON.stringify(d.data));
+  const ds = d.data.settings.lists.find((l) => l.name === "Design");
+  assert.deepEqual(ds.tasks, ["Brief", "Build"]);
+  assert.deepEqual(ds.types[1], { name: "Web app", tasks: ["Personas", "Flows", "Handoff"] });
+  const dup = await call("PUT", "/api/settings", { ...d.data.settings, lists: [{ name: "Design", types: [{ name: "A", tasks: "x" }, { name: "a", tasks: "y" }] }] });
+  assert.equal(dup.status, 400);
+
+  let c = await call("POST", "/api/projects", { name: "Typed App", categories: ["Design"], types: { Design: "Web app" } });
+  assert.equal(c.status, 201, JSON.stringify(c.data));
+  assert.equal(c.data.categories.find((x) => x.name === "Design").type, "Web app");
+  assert.deepEqual(c.data.tasks.filter((t) => t.category === "Design").map((t) => t.name), ["Personas", "Flows", "Handoff"]);
+  c = await call("POST", "/api/projects", { name: "Typed Site", categories: ["Design"] });
+  assert.equal(c.data.categories.find((x) => x.name === "Design").type, "Website");
+  c = await call("POST", "/api/projects", { name: "Later Design" });
+  c = await call("POST", `/api/projects/${c.data.id}/tasks`, { category: "Design", type: "Mobile app", names: "Icon" });
+  assert.equal(c.status, 201, JSON.stringify(c.data));
+  assert.equal(c.data.categories.find((x) => x.name === "Design").type, "Mobile app");
+  // save to library updates only that type
+  const lib = await call("POST", "/api/library", { name: "Design", type: "Mobile app", tasks: "Icon\nSplash" });
+  const nd = lib.data.settings.lists.find((l) => l.name === "Design");
+  assert.deepEqual(nd.types.map((t) => t.tasks.length), [2, 3, 2]);
+  // existing projects are not rewritten by a Settings change
+  const before = (await call("GET", "/api/dashboard")).data.projects.find((x) => x.name === "Typed App").tasks.length;
+  const l2 = nd.types.map((t) => (t.name === "Web app" ? { ...t, tasks: [...t.tasks, "QA"] } : t));
+  await call("PUT", "/api/settings", { ...lib.data.settings, lists: [...lib.data.settings.lists.filter((l) => l.name !== "Design"), { name: "Design", types: l2 }] });
+  const after = (await call("GET", "/api/dashboard")).data.projects.find((x) => x.name === "Typed App").tasks.length;
+  assert.equal(after, before);
+}
 
 // bad ids
 assert.equal((await call("PATCH", "/api/projects/zz", {})).status, 400);

@@ -5,7 +5,8 @@ A small Next.js app for the Web Marketing team.
 - **New project:** name, client, team, and which task categories it needs. Every project gets **General**, plus any of **Webflow, Design, SEO, GHL** (or categories you add in Settings). Each category has an owner, and you can edit its to-do list before you create the project. Click **Add a custom list** for a one-off list, and tick **Save to library** to reuse it on future projects.
 - **Google Drive:** creates the project folder with the subfolders you choose for that project, in My Drive or a shared drive (set in Settings). Use `/` for a folder inside a folder, e.g. `02 Assets/Logos`.
 - **Project view:** click a project to see all its tasks grouped by category. Tick a task to mark it done, rename, delete or add tasks. **Add a list to this project** adds a library list or a new custom list later. **Save to library** on a list makes it reusable (or updates the library copy).
-- **Trello:** nothing goes to Trello until you click **Add to Trello** on a task (or **Add all** for a category). The card goes into the board's **Backlog** list, titled `Project - Category | Task`. Ticking a task also completes its Trello card, and completing the card in Trello marks the task done here.
+- **Project brief:** on a project, click **Create project brief**. It opens a page with a short form built from the brief template (`config/brief.js`). Details the dashboard already knows (name, client, services, team, Drive folder) are filled in. Your answers go under the template headings exactly as typed. Click **Copy brief** and paste into a new Google Doc in the project's 01 Brief folder; headings and tables paste as real Google Docs formatting. Nothing is saved on the server; the draft stays in your browser until you click **Start over**. To change the template, edit `config/brief.js`.
+- **Trello:** nothing goes to Trello until you click **Add to Trello** on a task (or **Add all** for a category). The card goes into the board's **Backlog** list, titled `Project - Category | Task`. Ticking a task also completes its Trello card, and completing the card in Trello marks the task done here. Deleting a task here also deletes its Trello card for good. Cards archived in Trello show as "Archived in Trello" and are not changed.
 - **Progress:** per category and per project, from the ticked tasks.
 - **Workload:** per person, active projects, categories owned and open tasks.
 - **Settings page:** team, task categories and checklists, Drive location and default subfolders.
@@ -83,7 +84,9 @@ Vercel works the same way (**Add New > Project**, import the repo, add the same 
 - **Task categories and checklists:** General is on every project. Add, rename, reorder or remove the others. Each line is one task. This includes lists saved to the library from a project. Changes apply to new projects only: existing projects keep their lists and ticks. If you add steps to a list, after **Save settings** a panel lists the existing projects using that list. Pick projects (or **Select all** / **Deselect all**) and click **Add to selected**, or **Skip**. Only the missing steps are added, at the end of the list.
 - **Google Drive:** where project folders go (shared drive or folder link) and the default subfolders.
 
-The starting checklists are examples: Webflow tasks are marked `[SAMPLE]`, and Design, SEO and GHL tasks are marked `[DRAFT]` for the team to refine.
+**Design** has three types: Website (14 steps), Web app (11) and Mobile app (13), from the approved design process. When Design is added to a project (New project or the project page), pick the type and its steps load. Each type's steps are edited in Settings, and you can add more types there. If your saved Design list was still the old `[DRAFT]` one, the dashboard swaps in the three types automatically (existing projects are not touched).
+
+The other starting checklists are examples: Webflow tasks are marked `[SAMPLE]`, and SEO and GHL tasks are marked `[DRAFT]` for the team to refine.
 
 ## Project Brief
 

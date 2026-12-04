@@ -39,7 +39,28 @@ function toConfig(d) {
     general: lists[0]?.name || "General",
     categories: lists.slice(1).map((l) => l.name),
     checklists: Object.fromEntries(lists.map((l) => [l.name, l.tasks])),
+    // Lists with types (e.g. Design: Website, Web app, Mobile app).
+    types: Object.fromEntries(lists.filter((l) => l.types?.length).map((l) => [l.name, l.types])),
   };
+}
+
+// Steps for a list, or for one of its types when it has them.
+function stepsFor(config, list, type) {
+  const types = config.types[list];
+  if (types) return toText((types.find((t) => t.name === type) || types[0]).tasks);
+  return toText(config.checklists[list]);
+}
+
+function TypePicker({ config, list, value, onChange }) {
+  const types = config.types[list];
+  if (!types) return null;
+  return (
+    <label className="field"><span>{list} type (loads that type's steps)</span>
+      <select value={value || types[0].name} onChange={(e) => onChange(e.target.value)} aria-label={`${list} type`}>
+        {types.map((t) => <option key={t.name} value={t.name}>{t.name} ({t.tasks.length} steps)</option>)}
+      </select>
+    </label>
+  );
 }
 
 const toText = (a) => (a || []).join("\n");
@@ -221,8 +242,8 @@ function ProjectView({ project: p, config, onBack, onChange, onLibrary }) {
   const unusedCats = config.categories.filter((c) => !p.categories.some((x) => x.name === c));
   const [info, setInfo] = useState("");
   const saveToLibrary = (c, tasks) => run(`lib-${c.name}`, async () => {
-    const r = await api("/api/library", { method: "POST", body: { name: c.name, tasks: tasks.map((t) => t.name) } });
-    setInfo(r.replaced ? `Updated "${c.name}" in the library with these ${tasks.length} tasks.` : `Saved "${c.name}" to the library. It can now be picked for new projects.`);
+    const r = await api("/api/library", { method: "POST", body: { name: c.name, type: c.type, tasks: tasks.map((t) => t.name) } });
+    setInfo(r.replaced ? `Updated "${c.name}${c.type ? ` (${c.type})` : ""}" in the library with these ${tasks.length} tasks.` : `Saved "${c.name}" to the library. It can now be picked for new projects.`);
     onLibrary();
     return p;
   });
@@ -236,7 +257,10 @@ function ProjectView({ project: p, config, onBack, onChange, onLibrary }) {
       <div className="panel" style={{ marginBottom: 14 }}>
         <div className="spread">
           <h2 style={{ margin: 0, fontSize: 20 }}>{p.name}</h2>
-          <StatusPill status={p.status} />
+          <div className="row">
+            <Link href={`/projects/${p.id}/brief`} className="btn small">Create project brief</Link>
+            <StatusPill status={p.status} />
+          </div>
         </div>
         <div className="svc">
           <div className="spread small"><strong>Overall</strong><span>{p.done}/{p.total} tasks, {p.percent}%</span></div>
@@ -281,7 +305,7 @@ function ProjectView({ project: p, config, onBack, onChange, onLibrary }) {
         return (
           <section className="panel category" key={c.name}>
             <div className="spread">
-              <h3 style={{ margin: 0 }}>{c.name} {c.owner && <span className="muted small">({c.owner})</span>}</h3>
+              <h3 style={{ margin: 0 }}>{c.name}{c.type ? `: ${c.type}` : ""} {c.owner && <span className="muted small">({c.owner})</span>}</h3>
               <span className="small">{c.done}/{c.total}, {c.percent}%</span>
             </div>
             <div style={{ margin: "8px 0 10px" }}><Bar percent={c.percent} /></div>
@@ -340,17 +364,22 @@ function AddList({ config, unused, busy, onAdd }) {
   const [pick, setPick] = useState("");
   const [name, setName] = useState("");
   const [steps, setSteps] = useState("");
+  const [type, setType] = useState("");
   const [save, setSave] = useState(true);
   const [trello, setTrello] = useState(true);
   useEffect(() => { setTrello(readSync()); }, []);
-  const choose = (v) => { setPick(v); setName(""); setSteps(v && v !== CUSTOM ? toText(config.checklists[v]) : ""); };
+  const choose = (v) => {
+    const t = config.types[v]?.[0]?.name || "";
+    setPick(v); setName(""); setType(t); setSteps(v && v !== CUSTOM ? stepsFor(config, v, t) : "");
+  };
+  const chooseType = (t) => { setType(t); setSteps(stepsFor(config, pick, t)); };
   const isCustom = pick === CUSTOM;
   const category = isCustom ? name.trim() : pick;
   const submit = (e) => {
     e.preventDefault();
     if (!category || !countLines(steps)) return;
-    onAdd({ category, names: steps, trello }, isCustom && save);
-    setPick(""); setName(""); setSteps("");
+    onAdd({ category, names: steps, trello, type: isCustom ? "" : type }, isCustom && save);
+    setPick(""); setName(""); setSteps(""); setType("");
   };
   return (
     <form className="panel" onSubmit={submit} style={{ marginBottom: 14 }}>
@@ -369,6 +398,7 @@ function AddList({ config, unused, busy, onAdd }) {
               <input type="text" value={name} maxLength={40} onChange={(e) => setName(e.target.value)} placeholder="e.g. Launch, Content, Maintenance" />
             </label>
           )}
+          {!isCustom && <TypePicker config={config} list={pick} value={type} onChange={chooseType} />}
           <label className="field"><span>Steps (one task per line{isCustom ? "" : ", edit for this project"})</span>
             <textarea value={steps} onChange={(e) => setSteps(e.target.value)} />
           </label>
@@ -440,6 +470,8 @@ function NewProject({ config, onCreated }) {
   const [custom, setCustom] = useState([]);
   const setCustomField = (key, k, v) => setCustom((cs) => cs.map((c) => (c.key === key ? { ...c, [k]: v } : c)));
   const [lists, setLists] = useState({ [config.general]: toText(config.checklists[config.general]) });
+  const [types, setTypes] = useState({}); // list -> chosen type, for lists that have types
+  const chooseType = (c, t) => { setTypes({ ...types, [c]: t }); setLists({ ...lists, [c]: stepsFor(config, c, t) }); };
   const [subfolders, setSubfolders] = useState(toText(config.settings.subfolders));
   const [busy, setBusy] = useState(false);
   const [err, setErr] = useState("");
@@ -450,7 +482,7 @@ function NewProject({ config, onCreated }) {
     set("categories", v);
     setLists((cur) => {
       const next = { ...cur };
-      for (const c of v) if (next[c] === undefined) next[c] = toText(config.checklists[c]);
+      for (const c of v) if (next[c] === undefined) next[c] = stepsFor(config, c, types[c]);
       return next;
     });
   };
@@ -465,7 +497,7 @@ function NewProject({ config, onCreated }) {
       for (const c of customs) { checklists[c.name] = c.tasks; owners[c.name] = c.owner || ""; }
       const created = await api("/api/projects", {
         method: "POST",
-        body: { ...f, owners, categories: [...f.categories, ...customs.map((c) => c.name)], links: f.links.filter((l) => l.url.trim()), checklists, subfolders },
+        body: { ...f, owners, types, categories: [...f.categories, ...customs.map((c) => c.name)], links: f.links.filter((l) => l.url.trim()), checklists, subfolders },
       });
       // Save the custom lists that were ticked for reuse.
       for (const c of customs.filter((x) => x.save)) {
@@ -497,6 +529,7 @@ function NewProject({ config, onCreated }) {
               {config.team.map((t) => <option key={t} value={t}>{t}</option>)}
             </select>
           </label>
+          <TypePicker config={config} list={c} value={types[c]} onChange={(t) => chooseType(c, t)} />
           <label className="field" style={{ marginBottom: 0 }}><span>To-do list (one task per line, edit for this project)</span>
             <textarea value={lists[c] || ""} onChange={(e) => setLists({ ...lists, [c]: e.target.value })} />
           </label>
@@ -562,11 +595,15 @@ function Settings({ config, onSaved }) {
   const [team, setTeam] = useState(toText(config.settings.team));
   const [subfolders, setSubfolders] = useState(toText(config.settings.subfolders));
   const [driveParent, setDriveParent] = useState(config.settings.driveParent || "");
-  const [lists, setLists] = useState(config.settings.lists.map((l) => ({ name: l.name, tasks: toText(l.tasks) })));
+  const [lists, setLists] = useState(config.settings.lists.map((l) => ({
+    name: l.name, tasks: toText(l.tasks),
+    ...(l.types?.length ? { types: l.types.map((t) => ({ name: t.name, tasks: toText(t.tasks) })) } : {}),
+  })));
   const [busy, setBusy] = useState(false);
   const [err, setErr] = useState("");
 
   const update = (i, k, v) => setLists(lists.map((l, j) => (j === i ? { ...l, [k]: v } : l)));
+  const updateType = (i, ti, k, v) => update(i, "types", lists[i].types.map((t, j) => (j === ti ? { ...t, [k]: v } : t)));
   const move = (i, d) => {
     const j = i + d;
     if (j < 1 || j >= lists.length) return;
@@ -584,10 +621,13 @@ function Settings({ config, onSaved }) {
       // Steps that are new in a list that already existed. Existing projects are never
       // changed here; the team picks which projects (if any) get these as extra tasks.
       const low = (x) => x.trim().toLowerCase();
-      const before = new Map(config.settings.lists.map((l) => [low(l.name), new Set(l.tasks.map(low))]));
-      const added = r.settings.lists
-        .filter((l) => before.has(low(l.name)))
-        .map((l) => ({ list: l.name, steps: l.tasks.filter((t) => !before.get(low(l.name)).has(low(t))) }))
+      // One entry per list, or per type for lists that have types.
+      const parts = (ls) => ls.flatMap((l) => (l.types?.length ? l.types.map((t) => ({ list: l.name, type: t.name, tasks: t.tasks })) : [{ list: l.name, type: "", tasks: l.tasks }]));
+      const keyOf = (x) => `${low(x.list)}|${low(x.type)}`;
+      const before = new Map(parts(config.settings.lists).map((x) => [keyOf(x), new Set(x.tasks.map(low))]));
+      const added = parts(r.settings.lists)
+        .filter((x) => before.has(keyOf(x)))
+        .map((x) => ({ list: x.list, type: x.type, steps: x.tasks.filter((t) => !before.get(keyOf(x)).has(low(t))) }))
         .filter((a) => a.steps.length);
       onSaved(added);
     } catch (e) { setErr(e.message); } finally { setBusy(false); }
@@ -608,7 +648,7 @@ function Settings({ config, onSaved }) {
         <p className="muted small" style={{ marginTop: 0 }}>
           Each line is one task. These are the starting to-do lists for new projects, including lists saved to the library from a project.
           General is added to every project. Editing a list here never changes existing projects or their ticks. If you add steps
-          to a list, after saving you can pick which existing projects get them as extra tasks, or skip.
+          to a list, after saving you can pick which existing projects get them as extra tasks, or skip. Design has types (Website, Web app, Mobile app): the type is picked when Design is added to a project.
         </p>
         {lists.map((l, i) => (
           <div key={i} className="panel inset" style={{ marginBottom: 12 }}>
@@ -618,7 +658,7 @@ function Settings({ config, onSaved }) {
               ) : (
                 <input type="text" value={l.name} onChange={(e) => update(i, "name", e.target.value)} style={{ flex: "1 1 160px" }} aria-label="Category name" maxLength={40} />
               )}
-              <span className="muted small">{countLines(l.tasks)} tasks</span>
+              <span className="muted small">{l.types ? `${l.types.length} types` : `${countLines(l.tasks)} tasks`}</span>
               {i > 0 && (
                 <>
                   <button type="button" className="btn small" onClick={() => move(i, -1)} disabled={i === 1}>Up</button>
@@ -627,7 +667,24 @@ function Settings({ config, onSaved }) {
                 </>
               )}
             </div>
-            <textarea value={l.tasks} onChange={(e) => update(i, "tasks", e.target.value)} aria-label={`${l.name} tasks`} />
+            {l.types ? (
+              <>
+                {l.types.map((t, ti) => (
+                  <div key={ti} style={{ marginBottom: 10 }}>
+                    <div className="row" style={{ marginBottom: 6 }}>
+                      <input type="text" value={t.name} maxLength={40} onChange={(e) => updateType(i, ti, "name", e.target.value)} style={{ flex: "1 1 160px" }} aria-label={`${l.name} type name`} />
+                      <span className="muted small">{countLines(t.tasks)} tasks</span>
+                      <button type="button" className="btn small" disabled={l.types.length < 2}
+                        onClick={() => update(i, "types", l.types.filter((_, j) => j !== ti))}>Remove type</button>
+                    </div>
+                    <textarea value={t.tasks} onChange={(e) => updateType(i, ti, "tasks", e.target.value)} aria-label={`${l.name} ${t.name} tasks`} />
+                  </div>
+                ))}
+                <button type="button" className="btn small" onClick={() => update(i, "types", [...l.types, { name: "", tasks: "" }])}>Add a type</button>
+              </>
+            ) : (
+              <textarea value={l.tasks} onChange={(e) => update(i, "tasks", e.target.value)} aria-label={`${l.name} tasks`} />
+            )}
           </div>
         ))}
         <button type="button" className="btn" onClick={() => setLists([...lists, { name: "", tasks: "" }])}>Add a category</button>
@@ -808,7 +865,7 @@ function NewStepsOffer({ added, projects, onUpdated, onDone }) {
   const rows = added.map((a) => ({
     ...a,
     projects: projects
-      .filter((p) => p.categories.some((c) => low(c.name) === low(a.list)))
+      .filter((p) => p.categories.some((c) => low(c.name) === low(a.list) && (!a.type || low(c.type || "") === low(a.type))))
       .map((p) => {
         const cat = p.categories.find((c) => low(c.name) === low(a.list)).name;
         const have = new Set(p.tasks.filter((t) => t.category === cat).map((t) => low(t.name)));
@@ -816,7 +873,8 @@ function NewStepsOffer({ added, projects, onUpdated, onDone }) {
       })
       .filter((x) => x.missing.length),
   })).filter((a) => a.projects.length);
-  const keys = rows.flatMap((a) => a.projects.map((x) => `${a.list}|${x.p.id}`));
+  const rk = (a) => `${a.list}|${a.type}`;
+  const keys = rows.flatMap((a) => a.projects.map((x) => `${rk(a)}|${x.p.id}`));
   const [picked, setPicked] = useState([]);
   const [sync, setSync] = useState(true);
   const [busy, setBusy] = useState(false);
@@ -830,7 +888,7 @@ function NewStepsOffer({ added, projects, onUpdated, onDone }) {
     let count = 0;
     try {
       for (const a of rows) for (const x of a.projects) {
-        if (!picked.includes(`${a.list}|${x.p.id}`)) continue;
+        if (!picked.includes(`${rk(a)}|${x.p.id}`)) continue;
         const base = `/api/projects/${x.p.id}`;
         let r = await api(`${base}/tasks`, { method: "POST", body: { category: x.cat, names: x.missing, trello: false } });
         if (sync) {
@@ -852,10 +910,10 @@ function NewStepsOffer({ added, projects, onUpdated, onDone }) {
       </p>
       {err && <div className="error">{err}</div>}
       {rows.map((a) => (
-        <div key={a.list} className="panel inset" style={{ marginBottom: 10 }}>
-          <strong>{a.list}</strong> <span className="muted small">new: {a.steps.join(", ")}</span>
+        <div key={rk(a)} className="panel inset" style={{ marginBottom: 10 }}>
+          <strong>{a.list}{a.type ? `: ${a.type}` : ""}</strong> <span className="muted small">new: {a.steps.join(", ")}</span>
           {a.projects.map((x) => {
-            const k = `${a.list}|${x.p.id}`;
+            const k = `${rk(a)}|${x.p.id}`;
             return (
               <label key={k} className="row small" style={{ gap: 6, marginTop: 6 }}>
                 <input type="checkbox" checked={picked.includes(k)} onChange={() => flip(k)} aria-label={`Add to ${x.p.name}`} />

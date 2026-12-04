@@ -67,7 +67,7 @@ button, input, select, textarea { font: inherit; color: inherit; }
 .sep { border: none; border-top: 1px solid var(--line); margin: 14px 0; }
 label.field { display: block; margin-bottom: 12px; }
 label.field > span { display: block; font-size: 13px; color: var(--muted); margin-bottom: 4px; }
-input[type=text], input[type=url], input[type=password], select, textarea {
+input[type=text], input[type=url], input[type=password], input[type=date], select, textarea {
   width: 100%; padding: 8px 10px; border: 1px solid var(--line); border-radius: 8px; background: var(--bg);
 }
 textarea { min-height: 140px; font-size: 13px; }
@@ -114,3 +114,23 @@ th { font-size: 13px; color: var(--muted); font-weight: 600; }
 a.tab { text-decoration: none; color: inherit; display: inline-block; }
 a.tab.on { color: #fff; }
 .home-link { color: inherit; text-decoration: none; }
+
+/* Project brief page */
+.brief-grid { display: grid; grid-template-columns: repeat(auto-fill, minmax(260px, 1fr)); gap: 10px 14px; margin-bottom: 10px; }
+.brief-field { display: flex; flex-direction: column; gap: 4px; font-size: 14px; }
+.brief-field > span { color: var(--muted); font-size: 13px; }
+.brief-sub { margin: 14px 0 8px; font-size: 15px; }
+.brief-table-wrap { overflow-x: auto; margin-bottom: 10px; }
+.brief-table { border-collapse: collapse; width: 100%; font-size: 14px; }
+.brief-table th { text-align: left; font-weight: 600; color: var(--muted); font-size: 13px; padding: 4px 6px; }
+.brief-table td { padding: 3px 6px; vertical-align: middle; }
+.brief-table td:first-child { white-space: nowrap; }
+.brief-table input, .brief-table select { min-width: 120px; }
+details.panel summary { cursor: pointer; }
+.brief-preview { background: #fff; color: #16181d; border: 1px solid var(--line); border-radius: var(--radius); padding: 24px; overflow-x: auto; font-size: 14px; }
+.brief-preview h1 { font-size: 24px; margin-top: 0; }
+.brief-preview h2 { font-size: 19px; margin-top: 22px; }
+.brief-preview h3 { font-size: 16px; }
+.brief-preview table { margin: 8px 0; }
+a.btn { text-decoration: none; color: inherit; display: inline-block; }
+a.btn.primary { color: #fff; }
